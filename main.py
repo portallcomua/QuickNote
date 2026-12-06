@@ -919,6 +919,7 @@ class TaskApp:
                     )
                     pattern = re.compile(r"https?://[^\s<>\"']+|www\.[^\s<>\"']+", re.IGNORECASE)
                     pos = 0
+                    url_index = 0
                     for match in pattern.finditer(description):
                         desc_view.insert("end", description[pos:match.start()])
                         raw = match.group(0)
@@ -928,12 +929,14 @@ class TaskApp:
                             start = desc_view.index("end-1c")
                             desc_view.insert("end", url)
                             finish = desc_view.index("end-1c")
-                            desc_view.tag_add("url", start, finish)
-                            desc_view.tag_config("url", foreground=COLORS["accent"], underline=True)
+                            tag_name = f"url_{url_index}"
+                            url_index += 1
+                            desc_view.tag_add(tag_name, start, finish)
+                            desc_view.tag_config(tag_name, foreground=COLORS["accent"], underline=True)
                             target = url if url.lower().startswith(("http://", "https://")) else "https://" + url
-                            desc_view.tag_bind("url", "<Button-1>", lambda event, link=target: webbrowser.open(link))
-                            desc_view.tag_bind("url", "<Enter>", lambda event, w=desc_view: w.config(cursor="hand2"))
-                            desc_view.tag_bind("url", "<Leave>", lambda event, w=desc_view: w.config(cursor="xterm"))
+                            desc_view.tag_bind(tag_name, "<Button-1>", lambda event, link=target: webbrowser.open(link))
+                            desc_view.tag_bind(tag_name, "<Enter>", lambda event, w=desc_view: w.config(cursor="hand2"))
+                            desc_view.tag_bind(tag_name, "<Leave>", lambda event, w=desc_view: w.config(cursor="xterm"))
                         desc_view.insert("end", tail)
                         pos = match.end()
                     desc_view.insert("end", description[pos:])
