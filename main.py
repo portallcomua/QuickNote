@@ -7,6 +7,7 @@ import winreg
 import subprocess
 import webbrowser
 import threading
+import re
 import urllib.request
 from io import BytesIO
 from html.parser import HTMLParser
@@ -161,6 +162,111 @@ def check_autostart():
 def resource_path(relative_path):
     base = getattr(sys, '_MEIPASS', APP_DIR)
     return os.path.join(base, relative_path)
+
+
+def draw_rounded_rect(canvas, x1, y1, x2, y2, radius=12, **kwargs):
+    radius = max(2, min(radius, (x2 - x1) / 2, (y2 - y1) / 2))
+    points = [
+        x1 + radius, y1, x2 - radius, y1,
+        x2, y1, x2, y1 + radius,
+        x2, y2 - radius, x2, y2,
+        x2 - radius, y2, x1 + radius, y2,
+        x1, y2, x1, y2 - radius,
+        x1, y1 + radius, x1, y1,
+    ]
+    return canvas.create_polygon(
+        points, smooth=True, splinesteps=24, **kwargs
+    )
+
+
+def attach_edit_context_menu(widget, editable=True):
+    """Provide familiar right-click clipboard actions for Entry/Text widgets."""
+    menu = tk.Menu(widget, tearoff=0)
+    menu.add_command(
+        label="Вирізати",
+        command=lambda: widget.event_generate("<<Cut>>"),
+        state="normal" if editable else "disabled",
+    )
+    menu.add_command(
+        label="Копіювати",
+        command=lambda: copy_widget_selection(widget),
+    )
+    menu.add_command(
+        label="Вставити",
+        command=lambda: widget.event_generate("<<Paste>>"),
+        state="normal" if editable else "disabled",
+    )
+    menu.add_separator()
+    menu.add_command(
+        label="Виділити все",
+        command=lambda: select_all_widget_text(widget),
+    )
+
+    def show_menu(event):
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+        return "break"
+
+    widget.bind("<Button-3>", show_menu)
+    widget.bind("<Control-a>", select_all_widget_text)
+    widget.bind("<Control-A>", select_all_widget_text)
+    widget.bind("<Control-c>", lambda event: copy_widget_selection(widget))
+    widget.bind("<Control-C>", lambda event: copy_widget_selection(widget))
+    if editable:
+        widget.bind("<Control-v>", lambda event: widget.event_generate("<<Paste>>"))
+        widget.bind("<Control-V>", lambda event: widget.event_generate("<<Paste>>"))
+        widget.bind("<Control-x>", lambda event: widget.event_generate("<<Cut>>"))
+        widget.bind("<Control-X>", lambda event: widget.event_generate("<<Cut>>"))
+
+
+def copy_widget_selection(widget):
+    try:
+        selected = widget.selection_get()
+    except tk.TclError:
+        try:
+            selected = widget.get("sel.first", "sel.last")
+        except tk.TclError:
+            return "break"
+    widget.clipboard_clear()
+    widget.clipboard_append(selected)
+    return "break"
+
+
+def select_all_widget_text(widget, event=None):
+    try:
+        if isinstance(widget, tk.Entry):
+            widget.select_range(0, tk.END)
+            widget.icursor(tk.END)
+        else:
+            widget.tag_add("sel", "1.0", "end-1c")
+        return "break"
+    except tk.TclError:
+        return "break"
+
+
+def make_rounded_field(parent, widget, height):
+    """Rounded outline around a normal Tk input, retaining native text editing."""
+    shell = tk.Canvas(
+        parent, height=height, bg=COLORS["card"],
+        highlightthickness=0, bd=0,
+    )
+    shape = draw_rounded_rect(
+        shell, 1, 1, 300, height - 1, radius=9,
+        fill=COLORS["bg"], outline=COLORS["border"], width=1,
+    )
+    window = shell.create_window(8, 5, anchor="nw", window=widget)
+
+    def resize(event):
+        shell.coords(shape, 1, 1, event.width - 1, height - 1)
+        shell.coords(window, 8, 5)
+        shell.itemconfigure(window, width=max(40, event.width - 16),
+                            height=max(20, height - 10))
+
+    shell.bind("<Configure>", resize)
+    shell.pack(fill="x")
+    return shell
 
 
 class AdvertisementParser(HTMLParser):
@@ -394,8 +500,10 @@ class TaskApp:
             insertbackground=COLORS["text"],
             font=("Segoe UI", 10),
             bd=0,
+            relief="flat",
         )
-        self.entry_title.pack(fill="x", pady=(0, 6), ipady=4)
+        make_rounded_field(self.add_frame, self.entry_title, 36)
+        attach_edit_context_menu(self.entry_title, editable=True)
 
         self.text_desc = tk.Text(
             self.add_frame,
@@ -405,9 +513,12 @@ class TaskApp:
             font=("Segoe UI", 9),
             height=3,
             bd=0,
+            relief="flat",
             wrap="word",
+            undo=True,
         )
-        self.text_desc.pack(fill="x", pady=(0, 8))
+        make_rounded_field(self.add_frame, self.text_desc, 82)
+        attach_edit_context_menu(self.text_desc, editable=True)
 
         form_btns = tk.Frame(self.add_frame, bg=COLORS["card"])
         form_btns.pack(fill="x")
@@ -514,18 +625,20 @@ class TaskApp:
 
         # Після запуску видно лише компактну кнопку запуску нотаток.
         self.compact_frame = tk.Frame(self.root, bg=COLORS["bg"])
-        self.compact_button = tk.Button(
+        self.compact_button = tk.Canvas(
             self.compact_frame,
-            text=self.t("compact_btn"),
-            bg=COLORS["accent"],
-            fg=COLORS["accent_text"],
-            activebackground=COLORS["card_hover"],
-            activeforeground=COLORS["text"],
-            font=("Segoe UI", 10, "bold"),
-            bd=0,
-            padx=16,
-            pady=8,
+            width=190, height=44,
+            bg=COLORS["bg"], highlightthickness=0, bd=0,
             cursor="hand2",
+        )
+        self.compact_button_shape = draw_rounded_rect(
+            self.compact_button, 1, 1, 189, 43, radius=15,
+            fill=COLORS["accent"], outline=COLORS["accent"],
+        )
+        self.compact_button_text = self.compact_button.create_text(
+            95, 22, text=self.t("compact_btn"),
+            fill=COLORS["accent_text"],
+            font=("Segoe UI", 10, "bold"),
         )
         self.compact_button.pack(fill="both", expand=True)
         self.compact_button.bind("<ButtonPress-1>", self.start_compact_interaction)
@@ -876,16 +989,55 @@ class TaskApp:
             if task_id in self.expanded_ids:
                 description = task.get("text", "")
                 if description:
-                    tk.Label(
+                    desc_view = tk.Text(
                         card,
-                        text=description,
                         bg=COLORS["card"],
                         fg=COLORS["text"],
                         font=("Segoe UI", 9),
-                        anchor="w",
-                        justify="left",
-                        wraplength=270,
-                    ).pack(fill="x", pady=(6, 8))
+                        bd=0,
+                        relief="flat",
+                        wrap="word",
+                        height=min(12, max(2, description.count("\n") + 1)),
+                        cursor="xterm",
+                        padx=2,
+                        pady=2,
+                        selectbackground=COLORS["accent"],
+                        selectforeground=COLORS["accent_text"],
+                    )
+                    url_pattern = re.compile(r"https?://[^\s<>\"']+")
+                    position = 0
+                    for match in url_pattern.finditer(description):
+                        desc_view.insert("end", description[position:match.start()])
+                        url_start = desc_view.index("end-1c")
+                        url = match.group(0)
+                        # Не включаємо типову кінцеву пунктуацію до URL.
+                        clean_url = url.rstrip(".,;:!?)]}")
+                        trailing = url[len(clean_url):]
+                        desc_view.insert("end", clean_url, ("clickable_url",))
+                        desc_view.insert("end", trailing)
+                        url_end = desc_view.index("end-1c")
+                        desc_view.tag_add("clickable_url", url_start, url_end)
+                        desc_view.tag_config(
+                            "clickable_url", foreground=COLORS["accent"],
+                            underline=True,
+                        )
+                        desc_view.tag_bind(
+                            "clickable_url", "<Button-1>",
+                            lambda event, target=clean_url: webbrowser.open(target),
+                        )
+                        desc_view.tag_bind(
+                            "clickable_url", "<Enter>",
+                            lambda event: desc_view.config(cursor="hand2"),
+                        )
+                        desc_view.tag_bind(
+                            "clickable_url", "<Leave>",
+                            lambda event: desc_view.config(cursor="xterm"),
+                        )
+                        position = match.end()
+                    desc_view.insert("end", description[position:])
+                    desc_view.configure(state="disabled")
+                    attach_edit_context_menu(desc_view, editable=False)
+                    desc_view.pack(fill="x", pady=(6, 8))
 
                 btn_row = tk.Frame(card, bg=COLORS["card"])
                 btn_row.pack(fill="x", pady=(4, 0))
@@ -933,7 +1085,9 @@ class TaskApp:
     def update_ui_language(self):
         self.title_lbl.config(text=self.t("title"))
         self.btn_new.config(text=self.t("new_task"))
-        self.compact_button.config(text=self.t("compact_btn"))
+        self.compact_button.itemconfigure(
+            self.compact_button_text, text=self.t("compact_btn")
+        )
         self.btn_save_task.config(text=self.t("add_btn"))
         self.btn_cancel_task.config(text=self.t("cancel_btn"))
         self.render_tasks()
