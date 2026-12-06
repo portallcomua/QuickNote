@@ -301,17 +301,6 @@ class TaskApp:
         os.replace(temp_file, DATA_FILE)
 
     def setup_ui(self):
-        # Ліва рамка для зміни ширини вікна мишкою.
-        self.resize_grip = tk.Frame(
-            self.root,
-            bg=COLORS["border"],
-            width=4,
-            cursor="sb_h_double_arrow",
-        )
-        self.resize_grip.pack(side="left", fill="y")
-        self.resize_grip.bind("<ButtonPress-1>", self.start_resize)
-        self.resize_grip.bind("<B1-Motion>", self.do_resize)
-
         self.main_container = tk.Frame(self.root, bg=COLORS["bg"])
         main_container = self.main_container
 
