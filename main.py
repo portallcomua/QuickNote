@@ -44,7 +44,11 @@ TRANSLATIONS = {
         "cancel_btn": "Скасувати",
         "active_tab": "Активні",
         "archive_tab": "Архів",
-        "done_btn": "✔ Завершено",
+        "done_btn": "✔ В архів",
+        "compact_btn": "Швидка нотатка",
+        "collapse_btn": "Згорнути",
+        "close_btn": "×",
+        "tray_archive": "Архів задач",
         "restore_btn": "↺ Відновити",
         "delete_btn": "✖ Видалити назавжди",
         "created": "Створено:",
@@ -69,7 +73,11 @@ TRANSLATIONS = {
         "cancel_btn": "Cancel",
         "active_tab": "Active",
         "archive_tab": "Archive",
-        "done_btn": "✔ Complete",
+        "done_btn": "✔ Archive",
+        "compact_btn": "Quick Note",
+        "collapse_btn": "Minimize",
+        "close_btn": "×",
+        "tray_archive": "Task archive",
         "restore_btn": "↺ Restore",
         "delete_btn": "✖ Delete Forever",
         "created": "Created:",
@@ -212,9 +220,7 @@ class TaskApp:
 
         screen_w = self.root.winfo_screenwidth()
         win_w, win_h = 340, 480
-        self.root.geometry(
-            f"{win_w}x{win_h}+{screen_w - win_w - 20}+20"
-        )
+        self.root.geometry(f"190x44+{screen_w - 210}+20")
 
         self.setup_ui()
         self.render_tasks()
@@ -306,8 +312,8 @@ class TaskApp:
         self.resize_grip.bind("<ButtonPress-1>", self.start_resize)
         self.resize_grip.bind("<B1-Motion>", self.do_resize)
 
-        main_container = tk.Frame(self.root, bg=COLORS["bg"])
-        main_container.pack(side="right", fill="both", expand=True)
+        self.main_container = tk.Frame(self.root, bg=COLORS["bg"])
+        main_container = self.main_container
 
         # Верхня панель: перетягування та кнопки вікна.
         self.header = tk.Frame(
@@ -330,14 +336,25 @@ class TaskApp:
 
         tk.Button(
             self.header,
-            text="—",
+            text=self.t("collapse_btn"),
             bg=COLORS["card"],
             fg=COLORS["text"],
             bd=0,
-            font=("Segoe UI", 9),
-            command=self.hide_window,
+            font=("Segoe UI", 8),
+            command=self.collapse_tasks,
             cursor="hand2",
         ).pack(side="right", padx=6)
+
+        tk.Button(
+            self.header,
+            text=self.t("close_btn"),
+            bg=COLORS["card"],
+            fg=COLORS["danger"],
+            bd=0,
+            font=("Segoe UI", 12, "bold"),
+            command=self.close_to_tray,
+            cursor="hand2",
+        ).pack(side="right", padx=5)
 
         tk.Button(
             self.header,
@@ -368,19 +385,7 @@ class TaskApp:
         )
         self.btn_new.pack(side="left")
 
-        self.btn_tab_archive = tk.Button(
-            nav_frame,
-            text=self.t("archive_tab"),
-            bg=COLORS["card"],
-            fg=COLORS["text"],
-            font=("Segoe UI", 9),
-            bd=0,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=self.switch_tab,
-        )
-        self.btn_tab_archive.pack(side="right")
+        # Архів відкривається з меню значка програми у системному треї.
 
         # Форма створення задачі.
         self.add_frame = tk.Frame(
@@ -512,6 +517,26 @@ class TaskApp:
             ),
         )
 
+        # Після запуску видно лише компактну кнопку запуску нотаток.
+        self.compact_frame = tk.Frame(self.root, bg=COLORS["bg"])
+        self.compact_button = tk.Button(
+            self.compact_frame,
+            text=self.t("compact_btn"),
+            bg=COLORS["accent"],
+            fg=COLORS["accent_text"],
+            activebackground=COLORS["card_hover"],
+            activeforeground=COLORS["text"],
+            font=("Segoe UI", 10, "bold"),
+            bd=0,
+            padx=16,
+            pady=8,
+            cursor="hand2",
+            command=self.open_tasks,
+        )
+        self.compact_button.pack(fill="both", expand=True)
+        self.compact_frame.pack(fill="both", expand=True)
+        self.main_container.pack_forget()
+
     # Перетягування та зміна розміру вікна.
     def start_move(self, event):
         if not self.is_maximized:
@@ -553,15 +578,40 @@ class TaskApp:
                 self.root.geometry(self.prev_geometry)
             self.is_maximized = False
 
-    def hide_window(self):
+    def open_tasks(self, tab="active"):
+        self.compact_frame.pack_forget()
+        self.current_tab = tab
+        self.render_tasks()
+        self.main_container.pack(fill="both", expand=True)
+        screen_w = self.root.winfo_screenwidth()
+        self.root.geometry(f"340x480+{screen_w - 360}+20")
+        self.root.deiconify()
+        self.root.lift()
+
+    def collapse_tasks(self):
+        self.main_container.pack_forget()
+        self.compact_frame.pack(fill="both", expand=True)
+        screen_w = self.root.winfo_screenwidth()
+        self.root.geometry(f"190x44+{screen_w - 210}+20")
+        self.root.deiconify()
+        self.root.lift()
+
+    def close_to_tray(self):
+        # Вікна зникають, але процес і значок програми залишаються у треї.
         self.root.withdraw()
+
+    def hide_window(self):
+        self.close_to_tray()
 
     def toggle_window(self):
         if self.root.state() == "withdrawn":
             self.root.deiconify()
-            self.root.lift()
+            self.collapse_tasks()
         else:
             self.root.withdraw()
+
+    def open_archive_from_tray(self):
+        self.root.after(0, lambda: self.open_tasks("archive"))
 
     def toggle_add_form(self):
         if self.add_frame.winfo_ismapped():
@@ -610,13 +660,6 @@ class TaskApp:
     def switch_tab(self):
         self.current_tab = (
             "archive" if self.current_tab == "active" else "active"
-        )
-        self.btn_tab_archive.config(
-            text=(
-                self.t("active_tab")
-                if self.current_tab == "archive"
-                else self.t("archive_tab")
-            )
         )
         self.render_tasks()
 
@@ -861,13 +904,7 @@ class TaskApp:
     def update_ui_language(self):
         self.title_lbl.config(text=self.t("title"))
         self.btn_new.config(text=self.t("new_task"))
-        self.btn_tab_archive.config(
-            text=(
-                self.t("active_tab")
-                if self.current_tab == "archive"
-                else self.t("archive_tab")
-            )
-        )
+        self.compact_button.config(text=self.t("compact_btn"))
         self.btn_save_task.config(text=self.t("add_btn"))
         self.btn_cancel_task.config(text=self.t("cancel_btn"))
         self.render_tasks()
@@ -876,6 +913,9 @@ class TaskApp:
     def setup_tray(self):
         def on_toggle(icon, item):
             self.root.after(0, self.toggle_window)
+
+        def on_archive(icon, item):
+            self.open_archive_from_tray()
 
         def on_lang(icon, item):
             self.lang = "en" if self.lang == "uk" else "uk"
@@ -899,6 +939,7 @@ class TaskApp:
 
         self.tray_callbacks = (
             on_toggle,
+            on_archive,
             on_lang,
             on_autostart,
             on_site,
@@ -920,6 +961,7 @@ class TaskApp:
     def build_tray_menu(self):
         (
             on_toggle,
+            on_archive,
             on_lang,
             on_autostart,
             on_site,
@@ -931,6 +973,7 @@ class TaskApp:
             pystray.MenuItem(
                 self.t("tray_show"), on_toggle, default=True
             ),
+            pystray.MenuItem(self.t("tray_archive"), on_archive),
             pystray.MenuItem(self.t("tray_lang"), on_lang),
             pystray.MenuItem(
                 self.t("tray_autostart"),
