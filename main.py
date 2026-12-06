@@ -172,7 +172,8 @@ class AdvertisementParser(HTMLParser):
             self.link_url = self.link_url or attrs.get("href", "")
 
     def handle_endtag(self, tag):
-        if tag.lower() == "a":
+        # Closing tags do not require additional processing.
+        pass
 
     def handle_data(self, data):
         value = data.strip()
