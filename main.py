@@ -210,15 +210,11 @@ def attach_edit_context_menu(widget, editable=True):
         return "break"
 
     widget.bind("<Button-3>", show_menu)
-    widget.bind("<Control-a>", select_all_widget_text)
-    widget.bind("<Control-A>", select_all_widget_text)
+    widget.bind("<Control-a>", lambda event: select_all_widget_text(widget, event))
+    widget.bind("<Control-A>", lambda event: select_all_widget_text(widget, event))
     widget.bind("<Control-c>", lambda event: copy_widget_selection(widget))
     widget.bind("<Control-C>", lambda event: copy_widget_selection(widget))
-    if editable:
-        widget.bind("<Control-v>", lambda event: widget.event_generate("<<Paste>>"))
-        widget.bind("<Control-V>", lambda event: widget.event_generate("<<Paste>>"))
-        widget.bind("<Control-x>", lambda event: widget.event_generate("<<Cut>>"))
-        widget.bind("<Control-X>", lambda event: widget.event_generate("<<Cut>>"))
+    widget.bind("<Control-Insert>", lambda event: copy_widget_selection(widget))
 
 
 def copy_widget_selection(widget):
