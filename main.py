@@ -220,7 +220,13 @@ class TaskApp:
 
         screen_w = self.root.winfo_screenwidth()
         win_w, win_h = 340, 480
-        self.root.geometry(f"190x44+{screen_w - 210}+20")
+        saved_x = self.config.get("window_x", screen_w - 210)
+        saved_y = self.config.get("window_y", 20)
+        try:
+            saved_x, saved_y = int(saved_x), int(saved_y)
+        except (TypeError, ValueError):
+            saved_x, saved_y = screen_w - 210, 20
+        self.root.geometry(f"190x44+{saved_x}+{saved_y}")
 
         self.setup_ui()
         self.render_tasks()
@@ -520,13 +526,43 @@ class TaskApp:
             padx=16,
             pady=8,
             cursor="hand2",
-            command=self.open_tasks,
         )
         self.compact_button.pack(fill="both", expand=True)
+        self.compact_button.bind("<ButtonPress-1>", self.start_compact_interaction)
+        self.compact_button.bind("<B1-Motion>", self.move_compact_button)
+        self.compact_button.bind("<ButtonRelease-1>", self.finish_compact_interaction)
         self.compact_frame.pack(fill="both", expand=True)
         self.main_container.pack_forget()
 
     # Перетягування та зміна розміру вікна.
+    def start_compact_interaction(self, event):
+        self.compact_drag_start = (event.x_root, event.y_root)
+        self.compact_window_start = (self.root.winfo_x(), self.root.winfo_y())
+        self.compact_dragged = False
+        return "break"
+
+    def move_compact_button(self, event):
+        start_x, start_y = self.compact_drag_start
+        dx, dy = event.x_root - start_x, event.y_root - start_y
+        if abs(dx) + abs(dy) >= 4:
+            self.compact_dragged = True
+        if self.compact_dragged:
+            origin_x, origin_y = self.compact_window_start
+            self.root.geometry(f"+{origin_x + dx}+{origin_y + dy}")
+        return "break"
+
+    def finish_compact_interaction(self, event):
+        if self.compact_dragged:
+            self.save_window_position()
+        else:
+            self.open_tasks()
+        return "break"
+
+    def save_window_position(self):
+        self.config["window_x"] = self.root.winfo_x()
+        self.config["window_y"] = self.root.winfo_y()
+        self.save_config()
+
     def start_move(self, event):
         if not self.is_maximized:
             self.x = event.x
@@ -574,14 +610,18 @@ class TaskApp:
         self.main_container.pack(fill="both", expand=True)
         screen_w = self.root.winfo_screenwidth()
         self.root.geometry(f"340x480+{screen_w - 360}+20")
+        self.root.geometry(
+            f"340x480+{self.root.winfo_x()}+{self.root.winfo_y()}"
+        )
         self.root.deiconify()
         self.root.lift()
 
     def collapse_tasks(self):
         self.main_container.pack_forget()
         self.compact_frame.pack(fill="both", expand=True)
-        screen_w = self.root.winfo_screenwidth()
-        self.root.geometry(f"190x44+{screen_w - 210}+20")
+        self.root.geometry(
+            f"190x44+{self.root.winfo_x()}+{self.root.winfo_y()}"
+        )
         self.root.deiconify()
         self.root.lift()
 
