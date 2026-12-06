@@ -15,8 +15,8 @@ import pystray
 from PIL import Image, ImageDraw
 
 
-APP_NAME = "TaskPin"
-WEBSITE_URL = "https://github.com"  # Замініть на адресу сайту програми
+APP_NAME = "QuickNote"
+WEBSITE_URL = "https://uaserver.pp.ua/quicknote/"  # Замініть на адресу сайту програми
 
 if getattr(sys, "frozen", False):
     APP_DIR = os.path.dirname(sys.executable)
