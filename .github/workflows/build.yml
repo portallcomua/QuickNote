@@ -24,9 +24,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Convert PNG to ICO
+        run: |
+          python -c "from PIL import Image; img = Image.open('icon.png'); img.save('icon.ico', format='ICO', sizes=[(16,16), (32,32), (48,48), (64,64), (128,128), (256,256)])"
+
       - name: Build EXE with PyInstaller
         run: |
-          pyinstaller --noconsole --onefile --name "QuickNote" main.py
+          pyinstaller --noconsole --onefile --icon="icon.ico" --add-data "icon.png;." --name "QuickNote" main.py
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
