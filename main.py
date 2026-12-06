@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw
 APP_NAME = "QuickNote"
 WEBSITE_URL = "https://uaserver.pp.ua/quicknote/"  # Замініть на адресу сайту програми
 
-if getattr(sys, "frozen", False):
+if getattr(sys, 'frozen', False):
     APP_DIR = os.path.dirname(sys.executable)
     EXE_PATH = sys.executable
 else:
@@ -28,10 +28,9 @@ else:
 DATA_FILE = os.path.join(APP_DIR, "tasks_data.json")
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 
-
 TRANSLATIONS = {
     "uk": {
-        "title": "TaskPin — Нотатки",
+        "title": "Швидка Нотатка",
         "new_task": "+ Нова задача",
         "task_title_ph": "Назва задачі...",
         "task_text_ph": "Опис задачі...",
@@ -51,15 +50,12 @@ TRANSLATIONS = {
         "tray_site": "Сайт програми",
         "tray_uninstall": "Видалити програму",
         "tray_exit": "Вихід",
-        "uninstall_confirm": (
-            "Ви впевнені? Програма та папка з усіма даними "
-            "будуть повністю видалені з комп'ютера."
-        ),
+        "uninstall_confirm": "Ви впевнені? Програма та папка з усіма даними будуть повністю видалені з комп'ютера.",
         "empty_active": "Немає активних задач",
-        "empty_archive": "Архів порожній",
+        "empty_archive": "Архів порожній"
     },
     "en": {
-        "title": "TaskPin — Notes",
+        "title": "QuickNote",
         "new_task": "+ New Task",
         "task_title_ph": "Task title...",
         "task_text_ph": "Task description...",
@@ -148,17 +144,19 @@ def check_autostart():
         return False
 
 
+def resource_path(relative_path):
+    if hasattr(sys, '_MEIPASS'):
+        return os.path.join(sys._MEIPASS, relative_path)
+    return os.path.join(os.path.abspath("."), relative_path)
+
 def create_tray_icon():
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle(
-        [4, 4, 60, 60], radius=14, fill=COLORS["accent"]
-    )
-    draw.line(
-        [18, 32, 28, 42, 46, 22],
-        fill=COLORS["accent_text"],
-        width=6,
-    )
+    icon_file = resource_path("icon.png")
+    if os.path.exists(icon_file):
+        return Image.open(icon_file).resize((64, 64), Image.Resampling.LANCZOS)
+    img = Image.new('RGBA', (64, 64), (0, 0, 0, 0))
+    dc = ImageDraw.Draw(img)
+    dc.rounded_rectangle([4, 4, 60, 60], radius=14, fill="#89b4fa")
+    dc.line([18, 32, 28, 42, 46, 22], fill="#11111b", width=6)
     return img
 
 
