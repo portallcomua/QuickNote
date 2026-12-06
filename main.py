@@ -7,16 +7,25 @@ import winreg
 import subprocess
 import webbrowser
 import threading
+import urllib.request
+import urllib.error
+import html
+import re
+from io import BytesIO
+from html.parser import HTMLParser
 from datetime import datetime
 import tkinter as tk
 from tkinter import ttk, messagebox
 
 import pystray
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageTk
 
 
 APP_NAME = "QuickNote"
-WEBSITE_URL = "https://uaserver.pp.ua/quicknote/"  # Замініть на адресу сайту програми
+WEBSITE_URL = "https://uaserver.pp.ua/quicknote/"
+# У UA Project Manager має існувати проєкт зі slug quicknote та активний
+# рекламний блок, прив'язаний до цього проєкту.
+AD_API_URL = "https://uaserver.pp.ua/wp-json/uapm/v1/ad/quicknote"
 
 if getattr(sys, 'frozen', False):
     APP_DIR = os.path.dirname(sys.executable)
@@ -145,9 +154,36 @@ def check_autostart():
 
 
 def resource_path(relative_path):
-    if hasattr(sys, '_MEIPASS'):
-        return os.path.join(sys._MEIPASS, relative_path)
-    return os.path.join(os.path.abspath("."), relative_path)
+    base = getattr(sys, '_MEIPASS', APP_DIR)
+    return os.path.join(base, relative_path)
+
+
+class AdvertisementParser(HTMLParser):
+    """Extract a simple clickable image or readable text from the UAPM banner."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.image_url = ""
+        self.link_url = ""
+        self.text_parts = []
+        self._inside_anchor = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag.lower() == "a":
+            self._inside_anchor = True
+            self.link_url = attrs.get("href", self.link_url)
+        elif tag.lower() == "img":
+            self.image_url = attrs.get("src", self.image_url)
+            self.link_url = self.link_url or attrs.get("href", "")
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "a":
+            self._inside_anchor = False
+
+    def handle_data(self, data):
+        value = data.strip()
+        if value:
+            self.text_parts.append(value)
 
 def create_tray_icon():
     icon_file = resource_path("icon.png")
@@ -224,10 +260,13 @@ class TaskApp:
         return []
 
     def save_tasks(self):
-        with open(DATA_FILE, "w", encoding="utf-8") as file:
-            json.dump(
-                self.tasks, file, ensure_ascii=False, indent=2
-            )
+        # Атомарний запис: аварійне завершення не залишить обрізаний JSON.
+        temp_file = DATA_FILE + ".tmp"
+        with open(temp_file, "w", encoding="utf-8") as file:
+            json.dump(self.tasks, file, ensure_ascii=False, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temp_file, DATA_FILE)
 
     def setup_ui(self):
         # Ліва рамка для зміни ширини вікна мишкою.
@@ -418,6 +457,28 @@ class TaskApp:
         self.scrollbar.pack(
             side="right", fill="y", pady=(0, 10)
         )
+
+        # Рекламний слот завжди залишається внизу вікна; мережевий запит
+        # виконується у фоновому потоці й не блокує інтерфейс.
+        self.ad_frame = tk.Frame(main_container, bg=COLORS["card"], height=58)
+        self.ad_frame.pack(side="bottom", fill="x", padx=10, pady=(0, 8))
+        self.ad_frame.pack_propagate(False)
+        self.ad_label = tk.Label(
+            self.ad_frame,
+            text="",
+            bg=COLORS["card"],
+            fg=COLORS["subtext"],
+            font=("Segoe UI", 8),
+            cursor="hand2",
+            justify="center",
+            wraplength=300,
+        )
+        self.ad_label.pack(fill="both", expand=True, padx=6, pady=4)
+        self.ad_label.bind("<Button-1>", self.open_advertisement)
+        self.ad_url = ""
+        self.ad_photo = None
+        self.root.after(1200, self.load_advertisement)
+
         self.canvas.bind_all(
             "<MouseWheel>",
             lambda event: self.canvas.yview_scroll(
@@ -574,6 +635,67 @@ class TaskApp:
         self.expanded_ids.discard(task_id)
         self.save_tasks()
         self.render_tasks()
+
+    def load_advertisement(self):
+        """Fetch the current project campaign without blocking the Tk event loop."""
+        threading.Thread(target=self._fetch_advertisement, daemon=True).start()
+
+    def _fetch_advertisement(self):
+        try:
+            request = urllib.request.Request(
+                AD_API_URL,
+                headers={"User-Agent": "QuickNote/1.0", "Accept": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=4) as response:
+                if response.status != 200:
+                    return
+                payload = json.loads(response.read(512 * 1024).decode("utf-8"))
+            if not payload.get("active") or not payload.get("html"):
+                return
+
+            parser = AdvertisementParser()
+            parser.feed(str(payload.get("html", "")))
+            image_data = None
+            if parser.image_url:
+                image_url = parser.image_url.strip()
+                if image_url.startswith("https://") or image_url.startswith("http://"):
+                    image_request = urllib.request.Request(
+                        image_url, headers={"User-Agent": "QuickNote/1.0"}
+                    )
+                    with urllib.request.urlopen(image_request, timeout=4) as image_response:
+                        image_data = image_response.read(2 * 1024 * 1024 + 1)
+                    if len(image_data) > 2 * 1024 * 1024:
+                        image_data = None
+
+            text_value = " ".join(parser.text_parts)
+            self.root.after(0, lambda: self._show_advertisement(
+                parser.link_url, image_data, text_value
+            ))
+        except Exception:
+            # Реклама необов'язкова: помилка мережі не впливає на QuickNote.
+            return
+
+    def _show_advertisement(self, link_url, image_data, text_value):
+        if not self.root.winfo_exists():
+            return
+        self.ad_url = link_url if link_url.startswith(("https://", "http://")) else ""
+        if image_data:
+            try:
+                image = Image.open(BytesIO(image_data)).convert("RGB")
+                image.thumbnail((300, 50), Image.Resampling.LANCZOS)
+                self.ad_photo = ImageTk.PhotoImage(image)
+                self.ad_label.config(image=self.ad_photo, text="")
+                return
+            except Exception:
+                self.ad_photo = None
+        if text_value:
+            self.ad_label.config(text=text_value[:180], image="")
+        else:
+            self.ad_label.config(text="Рекламний блок UA Project Manager", image="")
+
+    def open_advertisement(self, event=None):
+        if self.ad_url:
+            webbrowser.open(self.ad_url)
 
     def render_tasks(self):
         for widget in self.scrollable_frame.winfo_children():
@@ -806,24 +928,21 @@ class TaskApp:
         if hasattr(self, "icon"):
             self.icon.stop()
 
-        bat_path = os.path.join(
-            os.environ.get("TEMP", APP_DIR),
-            "uninstall_taskpin.bat",
-        )
-
-        # Скрипт видаляє папку програми після її завершення.
-        with open(bat_path, "w", encoding="cp1252", errors="replace") as bat:
-            bat.write(
-                "@echo off\n"
-                "timeout /t 2 /nobreak > nul\n"
-                f'rmdir /s /q "{APP_DIR}"\n'
-                'del "%~f0"\n'
+        # Не видаляємо всю папку APP_DIR: користувач міг розмістити EXE
+        # поруч з іншими файлами. Видаляємо тільки файли QuickNote.
+        if getattr(sys, "frozen", False):
+            bat_path = os.path.join(os.environ.get("TEMP", APP_DIR), "uninstall_quicknote.bat")
+            targets = [EXE_PATH, DATA_FILE, CONFIG_FILE, DATA_FILE + ".tmp"]
+            with open(bat_path, "w", encoding="cp1252", errors="replace") as bat:
+                bat.write("@echo off\r\n timeout /t 2 /nobreak > nul\r\n")
+                for target in targets:
+                    safe_target = target.replace('"', '')
+                    bat.write(f'del /f /q "{safe_target}" 2>nul\r\n')
+                bat.write('del "%~f0"\r\n')
+            subprocess.Popen(
+                ["cmd.exe", "/c", bat_path],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-
-        subprocess.Popen(
-            ["cmd.exe", "/c", bat_path],
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
         self.root.destroy()
         sys.exit(0)
 
