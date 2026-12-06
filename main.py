@@ -8,9 +8,6 @@ import subprocess
 import webbrowser
 import threading
 import urllib.request
-import urllib.error
-import html
-import re
 from io import BytesIO
 from html.parser import HTMLParser
 from datetime import datetime
@@ -165,12 +162,10 @@ class AdvertisementParser(HTMLParser):
         self.image_url = ""
         self.link_url = ""
         self.text_parts = []
-        self._inside_anchor = False
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag.lower() == "a":
-            self._inside_anchor = True
             self.link_url = attrs.get("href", self.link_url)
         elif tag.lower() == "img":
             self.image_url = attrs.get("src", self.image_url)
@@ -178,7 +173,6 @@ class AdvertisementParser(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag.lower() == "a":
-            self._inside_anchor = False
 
     def handle_data(self, data):
         value = data.strip()
@@ -203,6 +197,7 @@ class TaskApp:
         if self.lang not in TRANSLATIONS:
             self.lang = get_system_lang()
 
+        self.data_recovery_path = ""
         self.tasks = self.load_tasks()
         self.current_tab = "active"
         self.expanded_ids = set()
@@ -225,6 +220,8 @@ class TaskApp:
         self.setup_tray()
 
         self.root.protocol("WM_DELETE_WINDOW", self.hide_window)
+        if self.data_recovery_path:
+            self.root.after(500, self.show_data_recovery_notice)
 
     def t(self, key):
         return TRANSLATIONS[self.lang].get(key, key)
@@ -254,10 +251,38 @@ class TaskApp:
             try:
                 with open(DATA_FILE, "r", encoding="utf-8") as file:
                     data = json.load(file)
-                return data if isinstance(data, list) else []
-            except (OSError, json.JSONDecodeError):
+                if isinstance(data, list):
+                    return data
+                raise json.JSONDecodeError("Expected a JSON list", "", 0)
+            except json.JSONDecodeError:
+                # Preserve damaged/unexpected data instead of silently overwriting it.
+                backup = DATA_FILE + ".corrupt-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+                try:
+                    os.replace(DATA_FILE, backup)
+                    self.data_recovery_path = backup
+                except OSError:
+                    pass
+                return []
+            except OSError:
                 return []
         return []
+
+    def show_data_recovery_notice(self):
+        if not self.data_recovery_path:
+            return
+        if self.lang == "uk":
+            message = (
+                "Файл задач пошкоджений або має неправильний формат. "
+                "QuickNote зберіг його копію тут:\n" + self.data_recovery_path
+            )
+            title = "Відновлення даних"
+        else:
+            message = (
+                "The task file is damaged or has an invalid format. "
+                "QuickNote preserved a copy here:\n" + self.data_recovery_path
+            )
+            title = "Data recovery"
+        messagebox.showwarning(title, message)
 
     def save_tasks(self):
         # Атомарний запис: аварійне завершення не залишить обрізаний JSON.
