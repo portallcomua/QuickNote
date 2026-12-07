@@ -69,4 +69,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: |\n            dist/QuickNote.exe\n            dist/QuickNote-Portable.zip
+          files: |
+            dist/QuickNote.exe
+            dist/QuickNote-Portable.zip
