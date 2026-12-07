@@ -9,11 +9,13 @@ import webbrowser
 import threading
 import re
 import urllib.request
+import zipfile
+import shutil
 from io import BytesIO
 from html.parser import HTMLParser
 from datetime import datetime
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 
 import pystray
 from PIL import Image, ImageDraw, ImageTk
@@ -32,8 +34,34 @@ else:
     APP_DIR = os.path.dirname(os.path.abspath(__file__))
     EXE_PATH = os.path.abspath(__file__)
 
-DATA_FILE = os.path.join(APP_DIR, "tasks_data.json")
-CONFIG_FILE = os.path.join(APP_DIR, "config.json")
+# Portable data: keep the database beside the EXE on writable USB drives.
+# If the application folder is read-only, use the user's LocalAppData folder.
+def _prepare_data_dir():
+    portable_dir = os.path.join(APP_DIR, "QuickNoteData")
+    legacy_tasks = os.path.join(APP_DIR, "tasks_data.json")
+    legacy_config = os.path.join(APP_DIR, "config.json")
+    candidates = [portable_dir, os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "QuickNote")]
+    for candidate in candidates:
+        try:
+            os.makedirs(candidate, exist_ok=True)
+            probe = os.path.join(candidate, ".write-test")
+            with open(probe, "w", encoding="utf-8") as test_file:
+                test_file.write("ok")
+            os.remove(probe)
+            # Migrate files created by earlier builds without overwriting newer data.
+            for old_path, name in ((legacy_tasks, "tasks_data.json"), (legacy_config, "config.json")):
+                new_path = os.path.join(candidate, name)
+                if os.path.abspath(old_path) != os.path.abspath(new_path) and os.path.exists(old_path) and not os.path.exists(new_path):
+                    shutil.copy2(old_path, new_path)
+            return candidate
+        except OSError:
+            continue
+    raise OSError("QuickNote cannot create a writable data directory")
+
+
+DATA_DIR = _prepare_data_dir()
+DATA_FILE = os.path.join(DATA_DIR, "tasks_data.json")
+CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 
 TRANSLATIONS = {
     "uk": {
@@ -63,7 +91,12 @@ TRANSLATIONS = {
         "tray_exit": "Вихід",
         "uninstall_confirm": "Ви впевнені? Програма та папка з усіма даними будуть повністю видалені з комп'ютера.",
         "empty_active": "Немає активних задач",
-        "empty_archive": "Архів порожній"
+        "empty_archive": "Архів порожній",
+        "edit_btn": "✎ Редагувати",
+        "backup_btn": "Резервна копія",
+        "backup_export": "Експортувати всі дані",
+        "backup_import": "Імпортувати резервну копію",
+        "save_changes": "Зберегти зміни",
     },
     "en": {
         "title": "QuickNote",
@@ -96,6 +129,11 @@ TRANSLATIONS = {
         ),
         "empty_active": "No active tasks",
         "empty_archive": "Archive is empty",
+        "edit_btn": "✎ Edit",
+        "backup_btn": "Backup",
+        "backup_export": "Export all data",
+        "backup_import": "Import backup",
+        "save_changes": "Save changes",
     },
 }
 
@@ -165,14 +203,55 @@ def resource_path(relative_path):
 
 
 def attach_clipboard_menu(widget, editable=True):
-    """Right-click clipboard menu; keep Tk's native keyboard shortcuts."""
-    menu = tk.Menu(widget, tearoff=0)
-    if editable:
-        menu.add_command(label="Вирізати", command=lambda: widget.event_generate("<<Cut>>"))
-    menu.add_command(label="Копіювати", command=lambda: widget.event_generate("<<Copy>>"))
-    if editable:
-        menu.add_command(label="Вставити", command=lambda: widget.event_generate("<<Paste>>"))
-    menu.add_separator()
+    """Reliable clipboard operations for Entry and Text, including read-only note views."""
+    def selected_text():
+        try:
+            if isinstance(widget, tk.Entry):
+                return widget.selection_get() if widget.selection_present() else ""
+            if widget.tag_ranges("sel"):
+                return widget.get("sel.first", "sel.last")
+        except tk.TclError:
+            pass
+        return ""
+
+    def copy():
+        value = selected_text()
+        if value:
+            widget.clipboard_clear()
+            widget.clipboard_append(value)
+            widget.update_idletasks()
+
+    def cut():
+        if not editable:
+            return
+        value = selected_text()
+        if value:
+            copy()
+            try:
+                if isinstance(widget, tk.Entry):
+                    widget.delete("sel.first", "sel.last")
+                else:
+                    widget.delete("sel.first", "sel.last")
+            except tk.TclError:
+                pass
+
+    def paste():
+        if not editable:
+            return
+        try:
+            value = widget.clipboard_get()
+            if isinstance(widget, tk.Entry):
+                if widget.selection_present():
+                    widget.delete("sel.first", "sel.last")
+                widget.insert(tk.INSERT, value)
+            else:
+                try:
+                    widget.delete("sel.first", "sel.last")
+                except tk.TclError:
+                    pass
+                widget.insert(tk.INSERT, value)
+        except (tk.TclError, OSError):
+            pass
 
     def select_all():
         if isinstance(widget, tk.Entry):
@@ -180,8 +259,24 @@ def attach_clipboard_menu(widget, editable=True):
             widget.icursor(tk.END)
         else:
             widget.tag_add("sel", "1.0", "end-1c")
+        return "break"
 
+    menu = tk.Menu(widget, tearoff=0)
+    if editable:
+        menu.add_command(label="Вирізати", command=cut)
+    menu.add_command(label="Копіювати", command=copy)
+    if editable:
+        menu.add_command(label="Вставити", command=paste)
+    menu.add_separator()
     menu.add_command(label="Виділити все", command=select_all)
+
+    widget.bind("<Control-c>", lambda event: (copy(), "break")[1])
+    widget.bind("<Control-C>", lambda event: (copy(), "break")[1])
+    if editable:
+        widget.bind("<Control-x>", lambda event: (cut(), "break")[1])
+        widget.bind("<Control-X>", lambda event: (cut(), "break")[1])
+        widget.bind("<Control-v>", lambda event: (paste(), "break")[1])
+        widget.bind("<Control-V>", lambda event: (paste(), "break")[1])
 
     def show_menu(event):
         try:
@@ -237,6 +332,7 @@ class TaskApp:
             self.lang = get_system_lang()
 
         self.data_recovery_path = ""
+        self.editing_task_id = None
         self.tasks = self.load_tasks()
         self.current_tab = "active"
         self.expanded_ids = set()
@@ -263,8 +359,23 @@ class TaskApp:
         self.setup_tray()
 
         self.root.protocol("WM_DELETE_WINDOW", self.hide_window)
+        self.root.report_callback_exception = self._report_callback_exception
         if self.data_recovery_path:
             self.root.after(500, self.show_data_recovery_notice)
+
+    def _report_callback_exception(self, exc, value, tb):
+        try:
+            import traceback
+            log_path = os.path.join(DATA_DIR, "QuickNote-error.log")
+            with open(log_path, "a", encoding="utf-8") as log:
+                log.write("\\n[" + datetime.now().isoformat() + "]\\n")
+                traceback.print_exception(exc, value, tb, file=log)
+        except Exception:
+            pass
+        try:
+            messagebox.showerror(APP_NAME, "Сталася помилка. Журнал: " + os.path.join(DATA_DIR, "QuickNote-error.log"))
+        except Exception:
+            pass
 
     def t(self, key):
         return TRANSLATIONS[self.lang].get(key, key)
@@ -410,7 +521,18 @@ class TaskApp:
         )
         self.btn_new.pack(side="left")
 
-        # Архів відкривається з меню значка програми у системному треї.
+        self.backup_menu = tk.Menu(self.root, tearoff=0)
+        self.backup_menu.add_command(label=self.t("backup_export"), command=self.export_backup)
+        self.backup_menu.add_command(label=self.t("backup_import"), command=self.import_backup)
+        self.btn_backup = tk.Button(
+            nav_frame, text=self.t("backup_btn"), bg=COLORS["border"],
+            fg=COLORS["text"], font=("Segoe UI", 8), bd=0, padx=8, pady=4,
+            cursor="hand2", command=lambda: self.backup_menu.tk_popup(
+                self.btn_backup.winfo_rootx(), self.btn_backup.winfo_rooty() + self.btn_backup.winfo_height()
+            ),
+        )
+        self.btn_backup.pack(side="right")
+
 
         # Форма створення задачі.
         self.add_frame = tk.Frame(
@@ -678,6 +800,8 @@ class TaskApp:
         if self.add_frame.winfo_ismapped():
             self.add_frame.pack_forget()
         else:
+            self.editing_task_id = None
+            self.btn_save_task.config(text=self.t("add_btn"))
             self.entry_title.delete(0, tk.END)
             self.text_desc.delete("1.0", tk.END)
             self.add_frame.pack(
@@ -691,32 +815,42 @@ class TaskApp:
     def add_task(self):
         title = self.entry_title.get().strip()
         description = self.text_desc.get("1.0", tk.END).strip()
-
         if not title:
             self.entry_title.focus_set()
             return
-
-        now_str = datetime.now().strftime("%d-%m-%Y %H:%M")
-        self.tasks.insert(
-            0,
-            {
-                "id": str(uuid.uuid4()),
-                "title": title,
-                "text": description,
-                "created_at": now_str,
-                "completed_at": None,
-                "restored_at": None,
-                "status": "active",
-            },
-        )
-
+        if self.editing_task_id:
+            for task in self.tasks:
+                if task.get("id") == self.editing_task_id:
+                    task["title"] = title
+                    task["text"] = description
+                    task["updated_at"] = datetime.now().strftime("%d-%m-%Y %H:%M")
+                    break
+            self.editing_task_id = None
+        else:
+            now_str = datetime.now().strftime("%d-%m-%Y %H:%M")
+            self.tasks.insert(0, {
+                "id": str(uuid.uuid4()), "title": title, "text": description,
+                "created_at": now_str, "completed_at": None,
+                "restored_at": None, "status": "active",
+            })
         self.save_tasks()
         self.add_frame.pack_forget()
+        self.btn_save_task.config(text=self.t("add_btn"))
+        self.render_tasks()
 
-        if self.current_tab != "active":
-            self.switch_tab()
-        else:
-            self.render_tasks()
+    def edit_task(self, task_id):
+        task = next((item for item in self.tasks if item.get("id") == task_id), None)
+        if not task:
+            return
+        self.editing_task_id = task_id
+        self.entry_title.delete(0, tk.END)
+        self.entry_title.insert(0, task.get("title", ""))
+        self.text_desc.delete("1.0", tk.END)
+        self.text_desc.insert("1.0", task.get("text", ""))
+        self.btn_save_task.config(text=self.t("save_changes"))
+        if not self.add_frame.winfo_ismapped():
+            self.add_frame.pack(fill="x", padx=10, pady=(0, 8), before=self.canvas)
+        self.entry_title.focus_set()
 
     def switch_tab(self):
         self.current_tab = (
@@ -940,12 +1074,20 @@ class TaskApp:
                         desc_view.insert("end", tail)
                         pos = match.end()
                     desc_view.insert("end", description[pos:])
-                    desc_view.configure(state="disabled")
+                    # Keep the Text widget selectable/copyable while blocking edits.
+                    desc_view.bind("<Key>", lambda event: "break")
                     attach_clipboard_menu(desc_view, editable=False)
                     desc_view.pack(fill="x", pady=(6, 8))
 
                 btn_row = tk.Frame(card, bg=COLORS["card"])
                 btn_row.pack(fill="x", pady=(4, 0))
+
+                tk.Button(
+                    btn_row, text=self.t("edit_btn"), bg=COLORS["accent"],
+                    fg=COLORS["accent_text"], font=("Segoe UI", 8, "bold"),
+                    bd=0, padx=8, pady=3, cursor="hand2",
+                    command=lambda tid=task_id: self.edit_task(tid),
+                ).pack(side="left", padx=(0, 6))
 
                 if self.current_tab == "active":
                     tk.Button(
@@ -993,7 +1135,63 @@ class TaskApp:
         self.compact_button.config(text=self.t("compact_btn"))
         self.btn_save_task.config(text=self.t("add_btn"))
         self.btn_cancel_task.config(text=self.t("cancel_btn"))
+        self.btn_backup.config(text=self.t("backup_btn"))
+        self.backup_menu.entryconfigure(0, label=self.t("backup_export"))
+        self.backup_menu.entryconfigure(1, label=self.t("backup_import"))
         self.render_tasks()
+
+    def export_backup(self):
+        path = filedialog.asksaveasfilename(
+            title=self.t("backup_export"), defaultextension=".zip",
+            filetypes=[("QuickNote backup", "*.zip")],
+            initialfile="QuickNote-backup-" + datetime.now().strftime("%Y%m%d-%H%M") + ".zip",
+        )
+        if not path:
+            return
+        try:
+            self.save_tasks()
+            self.save_config()
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.write(DATA_FILE, "tasks_data.json")
+                if os.path.exists(CONFIG_FILE):
+                    archive.write(CONFIG_FILE, "config.json")
+            messagebox.showinfo(APP_NAME, "Резервну копію створено:\n" + path)
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, "Не вдалося створити резервну копію:\n" + str(exc))
+
+    def import_backup(self):
+        path = filedialog.askopenfilename(
+            title=self.t("backup_import"), filetypes=[("QuickNote backup", "*.zip")]
+        )
+        if not path:
+            return
+        if not messagebox.askyesno(APP_NAME, "Імпорт замінить поточні нотатки та налаштування. Продовжити?"):
+            return
+        try:
+            with zipfile.ZipFile(path, "r") as archive:
+                names = set(archive.namelist())
+                if "tasks_data.json" not in names:
+                    raise ValueError("У ZIP немає tasks_data.json")
+                tasks = json.loads(archive.read("tasks_data.json").decode("utf-8"))
+                if not isinstance(tasks, list):
+                    raise ValueError("Неправильний формат списку нотаток")
+                config = None
+                if "config.json" in names:
+                    config = json.loads(archive.read("config.json").decode("utf-8"))
+            # Save a safety copy before replacing existing data.
+            safety = os.path.join(DATA_DIR, "before-import-" + datetime.now().strftime("%Y%m%d-%H%M%S") + ".json")
+            with open(safety, "w", encoding="utf-8") as out:
+                json.dump(self.tasks, out, ensure_ascii=False, indent=2)
+            self.tasks = tasks
+            if isinstance(config, dict):
+                self.config.update(config)
+                self.lang = self.config.get("lang", self.lang)
+            self.save_tasks()
+            self.save_config()
+            self.update_ui_language()
+            messagebox.showinfo(APP_NAME, "Дані успішно імпортовано.")
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, "Не вдалося імпортувати резервну копію:\n" + str(exc))
 
     # Системний трей та дії програми.
     def setup_tray(self):
@@ -1106,5 +1304,18 @@ class TaskApp:
 
 
 if __name__ == "__main__":
-    app = TaskApp()
-    app.run()
+    try:
+        app = TaskApp()
+        app.run()
+    except Exception:
+        import traceback
+        try:
+            log_dir = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "QuickNote")
+            os.makedirs(log_dir, exist_ok=True)
+            log_path = os.path.join(log_dir, "QuickNote-startup-error.log")
+            with open(log_path, "a", encoding="utf-8") as log:
+                traceback.print_exc(file=log)
+            messagebox.showerror("QuickNote", "Не вдалося запустити програму. Журнал помилки:\\n" + log_path)
+        except Exception:
+            pass
+        raise
