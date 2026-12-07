@@ -368,7 +368,7 @@ class TaskApp:
             import traceback
             log_path = os.path.join(DATA_DIR, "QuickNote-error.log")
             with open(log_path, "a", encoding="utf-8") as log:
-                log.write("\\n[" + datetime.now().isoformat() + "]\\n")
+                log.write("\n[" + datetime.now().isoformat() + "]\n")
                 traceback.print_exception(exc, value, tb, file=log)
         except Exception:
             pass
