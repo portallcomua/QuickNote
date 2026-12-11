@@ -22,10 +22,40 @@ from PIL import Image, ImageDraw, ImageTk
 
 
 APP_NAME = "QuickNote"
+APP_VERSION = "1.0.1"
 WEBSITE_URL = "https://uaserver.pp.ua/quicknote/"
 # У UA Project Manager має існувати проєкт зі slug quicknote та активний
 # рекламний блок, прив'язаний до цього проєкту.
 AD_API_URL = "https://uaserver.pp.ua/wp-json/uapm/v1/ad/quicknote"
+
+GITHUB_RELEASE_API = "https://api.github.com/repos/portallcomua/QuickNote/releases/latest"
+
+def check_for_updates(app):
+    try:
+        request = urllib.request.Request(
+            GITHUB_RELEASE_API,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "QuickNote-Updater"},
+        )
+        with urllib.request.urlopen(request, timeout=8) as response:
+            release = json.loads(response.read().decode("utf-8"))
+        latest = str(release.get("tag_name", "")).lstrip("vV").split("+", 1)[0]
+        current = APP_VERSION.split("+", 1)[0]
+        latest_parts = tuple(int(x) for x in re.findall(r"\d+", latest))
+        current_parts = tuple(int(x) for x in re.findall(r"\d+", current))
+        if latest_parts > current_parts:
+            url = str(release.get("html_url") or "https://github.com/portallcomua/QuickNote/releases/latest")
+            notes = str(release.get("body") or "").strip()
+            def ask_user():
+                message = f"Доступна QuickNote {latest}. Встановлена версія: {APP_VERSION}.\\n\\nВідкрити сторінку оновлення?"
+                if notes:
+                    message += "\\n\\n" + notes[:1200]
+                if messagebox.askyesno(APP_NAME, message):
+                    webbrowser.open(url)
+            app.root.after(0, ask_user)
+    except Exception:
+        # Update checks must never prevent QuickNote from starting.
+        pass
+
 
 if getattr(sys, 'frozen', False):
     APP_DIR = os.path.dirname(sys.executable)
@@ -1306,6 +1336,7 @@ class TaskApp:
 if __name__ == "__main__":
     try:
         app = TaskApp()
+        threading.Thread(target=check_for_updates, args=(app,), daemon=True).start()
         app.run()
     except Exception:
         import traceback
