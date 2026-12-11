@@ -72,8 +72,9 @@ jobs:
         id: meta
         shell: pwsh
         run: |
-          $version = python -c "import re; s=open('main.py', encoding='utf-8').read(); print(re.search(r'APP_VERSION\s*=\s*\"([^\"]+)\"', s).group(1))"
-          if (!$version) { throw "APP_VERSION not found" }
+          $line = (Select-String -Path main.py -Pattern '^APP_VERSION\s*=' | Select-Object -First 1).Line
+          $version = [regex]::Match($line, '"([^"]+)"').Groups[1].Value
+          if ([string]::IsNullOrWhiteSpace($version)) { throw "APP_VERSION not found" }
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Create GitHub Release
